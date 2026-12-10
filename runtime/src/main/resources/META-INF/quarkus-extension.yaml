@@ -1,0 +1,16 @@
+name: "Paymos Crypto Payments"
+description: "Accept stablecoin (USDT, USDC, USD1, DAI) and gold-backed XAUT payments across 13 mainnet networks with CDI-managed PaymosClient, Payout client, and HMAC-SHA256 WebhookVerifier."
+metadata:
+  short-name: "paymos"
+  keywords:
+    - "paymos"
+    - "payments"
+    - "crypto"
+    - "stablecoin"
+    - "usdt"
+    - "usdc"
+    - "webhooks"
+  guide: "https://paymos.io/docs/server-sdks"
+  categories:
+    - "web"
+  status: "stable"
