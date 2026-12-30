@@ -31,7 +31,8 @@ public class PaymosWebhookVerifierProducer {
 
   /**
    * Produces the configured {@link WebhookVerifier} using {@code paymos.webhook.secret} and {@code
-   * paymos.webhook.tolerance}.
+   * paymos.webhook.tolerance}, enforcing credential environment prefix parity against {@code
+   * paymos.api-key} and {@code paymos.payout.api-key}.
    *
    * @return configured webhook verifier
    */
@@ -40,6 +41,7 @@ public class PaymosWebhookVerifierProducer {
   @DefaultBean
   public WebhookVerifier webhookVerifier() {
     String secret = PaymosConfigValidator.requireWebhookSecret(config.webhook().secret());
+    PaymosConfigValidator.validateWebhookEnvironmentParity(config);
     Duration tolerance =
         PaymosConfigValidator.validateWebhookTolerance(config.webhook().tolerance());
     return new WebhookVerifier(secret, tolerance);

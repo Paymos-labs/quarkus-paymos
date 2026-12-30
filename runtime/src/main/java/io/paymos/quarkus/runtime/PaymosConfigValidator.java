@@ -300,6 +300,214 @@ public final class PaymosConfigValidator {
     return maxPayloadBytes;
   }
 
+  /**
+   * Infers the expected webhook {@code data.is_test} environment from a Payment ({@code pk_*}) or
+   * Payout ({@code rk_*}) API key prefix.
+   *
+   * @param apiKey optional Paymos API key
+   * @return {@code Optional.of(false)} for {@code pk_live_*}/{@code rk_live_*}, {@code
+   *     Optional.of(true)} for {@code pk_test_*}/{@code rk_test_*}, or {@code Optional.empty()}
+   */
+  public static Optional<Boolean> inferApiKeyIsTest(Optional<String> apiKey) {
+    if (apiKey == null || apiKey.isEmpty()) {
+      return Optional.empty();
+    }
+    return inferApiKeyIsTest(apiKey.get());
+  }
+
+  /**
+   * Infers the expected webhook {@code data.is_test} environment from a Payment ({@code pk_*}) or
+   * Payout ({@code rk_*}) API key prefix.
+   *
+   * @param apiKey Paymos API key value
+   * @return {@code Optional.of(false)} for {@code pk_live_*}/{@code rk_live_*}, {@code
+   *     Optional.of(true)} for {@code pk_test_*}/{@code rk_test_*}, or {@code Optional.empty()}
+   */
+  public static Optional<Boolean> inferApiKeyIsTest(String apiKey) {
+    if (apiKey == null || apiKey.isBlank()) {
+      return Optional.empty();
+    }
+    if (apiKey.startsWith("pk_live_") || apiKey.startsWith("rk_live_")) {
+      return Optional.of(Boolean.FALSE);
+    }
+    if (apiKey.startsWith("pk_test_") || apiKey.startsWith("rk_test_")) {
+      return Optional.of(Boolean.TRUE);
+    }
+    return Optional.empty();
+  }
+
+  /**
+   * Infers the expected webhook {@code data.is_test} environment from an explicit webhook signing
+   * secret prefix ({@code whsec_live_*} or {@code whsec_test_*}). Generic unprefixed {@code
+   * whsec_*} secrets return {@code Optional.empty()}.
+   *
+   * @param webhookSecret optional Paymos webhook signing secret
+   * @return {@code Optional.of(false)} for {@code whsec_live_*}, {@code Optional.of(true)} for
+   *     {@code whsec_test_*}, or {@code Optional.empty()} for generic {@code whsec_*} or absent
+   */
+  public static Optional<Boolean> inferWebhookSecretIsTest(Optional<String> webhookSecret) {
+    if (webhookSecret == null || webhookSecret.isEmpty()) {
+      return Optional.empty();
+    }
+    return inferWebhookSecretIsTest(webhookSecret.get());
+  }
+
+  /**
+   * Infers the expected webhook {@code data.is_test} environment from an explicit webhook signing
+   * secret prefix ({@code whsec_live_*} or {@code whsec_test_*}). Generic unprefixed {@code
+   * whsec_*} secrets return {@code Optional.empty()}.
+   *
+   * @param webhookSecret Paymos webhook signing secret
+   * @return {@code Optional.of(false)} for {@code whsec_live_*}, {@code Optional.of(true)} for
+   *     {@code whsec_test_*}, or {@code Optional.empty()} for generic {@code whsec_*} or blank
+   */
+  public static Optional<Boolean> inferWebhookSecretIsTest(String webhookSecret) {
+    if (webhookSecret == null || webhookSecret.isBlank()) {
+      return Optional.empty();
+    }
+    if (webhookSecret.startsWith("whsec_live_")) {
+      return Optional.of(Boolean.FALSE);
+    }
+    if (webhookSecret.startsWith("whsec_test_")) {
+      return Optional.of(Boolean.TRUE);
+    }
+    return Optional.empty();
+  }
+
+  /**
+   * Validates environment prefix parity across configured Payment API key ({@code paymos.api-key}),
+   * Payout API key ({@code paymos.payout.api-key}), primary webhook secret ({@code
+   * paymos.webhook.secret}), and optional rotated previous webhook secret ({@code
+   * paymos.webhook.previous-secret}), returning the resolved expected {@code data.is_test}
+   * environment without ever echoing credential values.
+   *
+   * @param paymentApiKey optional {@code paymos.api-key}
+   * @param payoutApiKey optional {@code paymos.payout.api-key}
+   * @param webhookSecret optional {@code paymos.webhook.secret}
+   * @param previousWebhookSecret optional {@code paymos.webhook.previous-secret}
+   * @return {@code Optional.of(false)} for Live, {@code Optional.of(true)} for Sandbox, or {@code
+   *     Optional.empty()} when webhook-only with generic unprefixed {@code whsec_*} secret(s)
+   * @throws IllegalArgumentException if any two configured credentials disagree on environment
+   */
+  public static Optional<Boolean> resolveExpectedWebhookIsTest(
+      Optional<String> paymentApiKey,
+      Optional<String> payoutApiKey,
+      Optional<String> webhookSecret,
+      Optional<String> previousWebhookSecret) {
+    Optional<Boolean> paymentIsTest = inferApiKeyIsTest(paymentApiKey);
+    Optional<Boolean> payoutIsTest = inferApiKeyIsTest(payoutApiKey);
+    Optional<Boolean> secretIsTest = inferWebhookSecretIsTest(webhookSecret);
+    Optional<Boolean> previousSecretIsTest = inferWebhookSecretIsTest(previousWebhookSecret);
+
+    if (paymentIsTest.isPresent()
+        && payoutIsTest.isPresent()
+        && !paymentIsTest.equals(payoutIsTest)) {
+      throw new IllegalArgumentException(
+          "paymos.api-key and paymos.payout.api-key must target the same environment");
+    }
+
+    Optional<Boolean> apiIsTest = paymentIsTest.isPresent() ? paymentIsTest : payoutIsTest;
+
+    if (apiIsTest.isPresent()
+        && secretIsTest.isPresent()
+        && !apiIsTest.equals(secretIsTest)) {
+      throw new IllegalArgumentException(
+          "paymos.webhook.secret environment prefix must match configured Paymos API key"
+              + " environment");
+    }
+
+    if (apiIsTest.isPresent()
+        && previousSecretIsTest.isPresent()
+        && !apiIsTest.equals(previousSecretIsTest)) {
+      throw new IllegalArgumentException(
+          "paymos.webhook.previous-secret environment prefix must match configured Paymos API key"
+              + " environment");
+    }
+
+    if (secretIsTest.isPresent()
+        && previousSecretIsTest.isPresent()
+        && !secretIsTest.equals(previousSecretIsTest)) {
+      throw new IllegalArgumentException(
+          "paymos.webhook.previous-secret environment prefix must match paymos.webhook.secret"
+              + " environment");
+    }
+
+    if (apiIsTest.isPresent()) {
+      return apiIsTest;
+    }
+    if (secretIsTest.isPresent()) {
+      return secretIsTest;
+    }
+    return previousSecretIsTest;
+  }
+
+  /**
+   * Validates environment prefix parity across configured Payment API key, Payout API key, and
+   * primary webhook secret, returning the resolved expected {@code data.is_test} environment.
+   *
+   * @param paymentApiKey optional {@code paymos.api-key}
+   * @param payoutApiKey optional {@code paymos.payout.api-key}
+   * @param webhookSecret optional {@code paymos.webhook.secret}
+   * @return resolved expected {@code data.is_test} environment, or {@code Optional.empty()}
+   * @throws IllegalArgumentException if any two configured credentials disagree on environment
+   */
+  public static Optional<Boolean> resolveExpectedWebhookIsTest(
+      Optional<String> paymentApiKey,
+      Optional<String> payoutApiKey,
+      Optional<String> webhookSecret) {
+    return resolveExpectedWebhookIsTest(
+        paymentApiKey, payoutApiKey, webhookSecret, Optional.empty());
+  }
+
+  /**
+   * Validates environment prefix parity across the given {@link PaymosRuntimeConfig} and resolves
+   * the expected webhook {@code data.is_test} environment.
+   *
+   * @param config Paymos runtime configuration
+   * @return resolved expected {@code data.is_test} environment, or {@code Optional.empty()}
+   * @throws IllegalArgumentException if configured credentials disagree on environment
+   */
+  public static Optional<Boolean> resolveExpectedWebhookIsTest(PaymosRuntimeConfig config) {
+    if (config == null) {
+      return Optional.empty();
+    }
+    Optional<String> payoutKey =
+        config.payout() == null ? Optional.empty() : config.payout().apiKey();
+    Optional<String> webhookSecret =
+        config.webhook() == null ? Optional.empty() : config.webhook().secret();
+    return resolveExpectedWebhookIsTest(
+        config.apiKey(), payoutKey, webhookSecret, Optional.empty());
+  }
+
+  /**
+   * Enforces environment prefix parity across configured Paymos API keys and webhook signing
+   * secrets.
+   *
+   * @param paymentApiKey optional {@code paymos.api-key}
+   * @param payoutApiKey optional {@code paymos.payout.api-key}
+   * @param webhookSecret optional {@code paymos.webhook.secret}
+   * @param previousWebhookSecret optional {@code paymos.webhook.previous-secret}
+   * @throws IllegalArgumentException if any two configured credentials disagree on environment
+   */
+  public static void validateWebhookEnvironmentParity(
+      Optional<String> paymentApiKey,
+      Optional<String> payoutApiKey,
+      Optional<String> webhookSecret,
+      Optional<String> previousWebhookSecret) {
+    resolveExpectedWebhookIsTest(
+        paymentApiKey, payoutApiKey, webhookSecret, previousWebhookSecret);
+  }
+
+  /**
+   * Enforces environment prefix parity across the given {@link PaymosRuntimeConfig}.
+   *
+   * @param config Paymos runtime configuration
+   * @throws IllegalArgumentException if configured credentials disagree on environment
+   */
+  public static void validateWebhookEnvironmentParity(PaymosRuntimeConfig config) {
+    resolveExpectedWebhookIsTest(config);
+  }
+
   /** Validated non-blank API key and secret pair. */
   public record CredentialPair(String apiKey, String apiSecret) {
     @Override

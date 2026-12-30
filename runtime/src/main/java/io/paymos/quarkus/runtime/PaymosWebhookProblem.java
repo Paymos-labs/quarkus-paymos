@@ -52,6 +52,14 @@ public record PaymosWebhookProblem(
           "Webhook payload exceeds the maximum allowed size.",
           "payload_too_large");
 
+  private static final PaymosWebhookProblem ENVIRONMENT_MISMATCH =
+      new PaymosWebhookProblem(
+          "https://paymos.io/docs/errors/codes#environment_mismatch",
+          "Forbidden",
+          403,
+          "Webhook event environment does not match configured Paymos credentials.",
+          "environment_mismatch");
+
   private static final PaymosWebhookProblem INVALID_PAYLOAD =
       new PaymosWebhookProblem(
           "https://paymos.io/docs/errors/codes#invalid_payload",
@@ -73,6 +81,9 @@ public record PaymosWebhookProblem(
   public static PaymosWebhookProblem fromException(Throwable error) {
     if (error instanceof PaymosWebhookPayloadTooLargeException) {
       return PAYLOAD_TOO_LARGE;
+    }
+    if (error instanceof PaymosWebhookEnvironmentMismatchException) {
+      return ENVIRONMENT_MISMATCH;
     }
     if (error instanceof WebhookTimestampException) {
       return TIMESTAMP_EXPIRED;

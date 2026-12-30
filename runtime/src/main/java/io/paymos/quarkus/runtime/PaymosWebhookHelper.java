@@ -15,6 +15,7 @@ import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
 import java.time.Instant;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Function;
 
 /**
@@ -86,7 +87,16 @@ public class PaymosWebhookHelper {
       if (verifierInstance.isUnsatisfied()) {
         return false;
       }
-      return withVerifier(verifier -> verifier.verify(signatureHeader, rawBody, now));
+      Optional<Boolean> expectedIsTest =
+          PaymosConfigValidator.resolveExpectedWebhookIsTest(config);
+      if (expectedIsTest.isEmpty()) {
+        return withVerifier(verifier -> verifier.verify(signatureHeader, rawBody, now));
+      }
+      WebhookEvent<JsonNode> jsonEvent =
+          withVerifier(
+              verifier -> verifier.constructEvent(signatureHeader, rawBody, now, JsonNode.class));
+      enforceWebhookEnvironmentParity(jsonEvent, expectedIsTest);
+      return true;
     } catch (RuntimeException ignored) {
       return false;
     }
@@ -101,6 +111,8 @@ public class PaymosWebhookHelper {
    * @return verified webhook event envelope
    * @throws PaymosWebhookPayloadTooLargeException if the raw payload exceeds {@code
    *     paymos.webhook.max-payload-bytes}
+   * @throws PaymosWebhookEnvironmentMismatchException if {@code data.is_test} is missing,
+   *     non-boolean, or does not match the configured credential/secret environment
    * @throws io.paymos.WebhookSignatureException if the signature header is missing, malformed, or
    *     invalid
    * @throws io.paymos.WebhookTimestampException if the timestamp is outside the replay tolerance
@@ -162,8 +174,40 @@ public class PaymosWebhookHelper {
     if (rawBody.length > maxBytes) {
       throw new PaymosWebhookPayloadTooLargeException(maxBytes, rawBody.length);
     }
-    return withVerifier(
-        verifier -> verifier.constructEvent(signatureHeader, rawBody, now, dataType));
+    WebhookEvent<JsonNode> jsonEvent =
+        withVerifier(
+            verifier -> verifier.constructEvent(signatureHeader, rawBody, now, JsonNode.class));
+    enforceWebhookEnvironmentParity(jsonEvent);
+    if (JsonNode.class.equals(dataType)) {
+      @SuppressWarnings("unchecked")
+      WebhookEvent<T> typedEvent = (WebhookEvent<T>) jsonEvent;
+      return typedEvent;
+    }
+    return convertData(jsonEvent, dataType);
+  }
+
+  private void enforceWebhookEnvironmentParity(WebhookEvent<JsonNode> jsonEvent) {
+    final Optional<Boolean> expectedIsTest;
+    try {
+      expectedIsTest = PaymosConfigValidator.resolveExpectedWebhookIsTest(config);
+    } catch (IllegalArgumentException conflict) {
+      throw new PaymosWebhookEnvironmentMismatchException();
+    }
+    enforceWebhookEnvironmentParity(jsonEvent, expectedIsTest);
+  }
+
+  private static void enforceWebhookEnvironmentParity(
+      WebhookEvent<JsonNode> jsonEvent, Optional<Boolean> expectedIsTest) {
+    if (expectedIsTest.isEmpty()) {
+      return;
+    }
+    JsonNode data = jsonEvent.data();
+    JsonNode isTestNode = data == null ? null : data.get("is_test");
+    if (isTestNode == null
+        || !isTestNode.isBoolean()
+        || isTestNode.booleanValue() != expectedIsTest.get().booleanValue()) {
+      throw new PaymosWebhookEnvironmentMismatchException();
+    }
   }
 
   /**
